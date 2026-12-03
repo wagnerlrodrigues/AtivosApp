@@ -1,0 +1,6 @@
+{
+  "name": "Briefline",
+  "description": "Weekly team status and release-notes composer that turns bullet-point wins, blockers, and metrics into a cleanly structured Google Doc ready to share.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
