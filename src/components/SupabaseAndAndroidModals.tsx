@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { User } from '@supabase/supabase-js';
 import {
   Bell,
@@ -10,7 +10,7 @@ import {
   Smartphone,
   X,
 } from 'lucide-react';
-import { PulseQuantPayload, SupabaseConfig } from '../types/pulsequant';
+import { SupabaseConfig } from '../types/pulsequant';
 import {
   buildMagicHashLink,
   getSupabaseClient,
@@ -28,8 +28,8 @@ interface SupabaseModalProps {
   sbUser: User | null;
   onSaveConfig: (cfg: SupabaseConfig) => void;
   onSetUser: (user: User | null) => void;
-  onPull: () => Promise<void>;
-  onPush: () => Promise<void>;
+  onPull: (cfg?: SupabaseConfig) => Promise<void>;
+  onPush: (cfg?: SupabaseConfig) => Promise<void>;
   syncBusy: boolean;
   syncMessage: string | null;
 }
@@ -51,6 +51,10 @@ export const SupabaseSyncModal: React.FC<SupabaseModalProps> = ({
   const [password, setPassword] = useState('');
   const [authMsg, setAuthMsg] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+
+  useEffect(() => {
+    setDraft(config);
+  }, [config, isOpen]);
 
   if (!isOpen) return null;
 
@@ -184,8 +188,8 @@ export const SupabaseSyncModal: React.FC<SupabaseModalProps> = ({
               <button
                 type="button"
                 disabled={syncBusy}
-                onClick={onPull}
-                className="min-h-[42px] px-3.5 font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                onClick={() => onPull(draft)}
+                className="min-h-[42px] px-3.5 font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <CloudDownload className="w-3.5 h-3.5" />
                 Puxar Nuvem
@@ -193,8 +197,8 @@ export const SupabaseSyncModal: React.FC<SupabaseModalProps> = ({
               <button
                 type="button"
                 disabled={syncBusy}
-                onClick={onPush}
-                className="min-h-[42px] px-3.5 font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                onClick={() => onPush(draft)}
+                className="min-h-[42px] px-3.5 font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <CloudUpload className="w-3.5 h-3.5" />
                 Enviar Nuvem
@@ -385,7 +389,6 @@ export const SmartAlertsModal: React.FC<AlertsModalProps> = ({
 interface AndroidBuildModalProps {
   isOpen: boolean;
   onClose: () => void;
-  payload: PulseQuantPayload;
 }
 
 export const AndroidBuildModal: React.FC<AndroidBuildModalProps> = ({
@@ -396,10 +399,8 @@ export const AndroidBuildModal: React.FC<AndroidBuildModalProps> = ({
 
   if (!isOpen) return null;
 
-  const commands = `npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/local-notifications @capacitor/status-bar @capacitor/splash-screen @capacitor/app
-npm run build
-npx cap add android
-npx cap sync android
+  const commands = `npm install
+npm run cap:sync
 npx cap open android`;
 
   const handleCopy = async () => {

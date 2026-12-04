@@ -12,7 +12,7 @@ import {
 import { AlertTriangle, Calculator } from 'lucide-react';
 import { MarketAsset, NewsAnalysis } from '../types/pulsequant';
 import { classifyCalendarDay, computePositionSizing } from '../engine/quantEngine';
-import { TODAY_ISO } from '../data/initialPayload';
+import { getTodayISO } from '../data/initialPayload';
 
 interface PortfolioRiskTabProps {
   analyses: NewsAnalysis[];
@@ -23,6 +23,7 @@ export const PortfolioRiskTab: React.FC<PortfolioRiskTabProps> = ({
   analyses,
   marketAssets,
 }) => {
+  const todayISO = getTodayISO();
   // Position Sizing & Stop Loss Calculator state
   const [bankroll, setBankroll] = useState(25000);
   const [riskPct, setRiskPct] = useState(1.5);
@@ -57,7 +58,7 @@ export const PortfolioRiskTab: React.FC<PortfolioRiskTabProps> = ({
         const currentValue = qty * currentPrice;
         const pnl = currentValue - rec.userTrade.investedAmount;
         const pnlPct = (pnl / rec.userTrade.investedAmount) * 100;
-        const zone = classifyCalendarDay(TODAY_ISO, rec.schedule);
+        const zone = classifyCalendarDay(todayISO, rec.schedule);
 
         rows.push({
           id: rec.id,
@@ -77,41 +78,54 @@ export const PortfolioRiskTab: React.FC<PortfolioRiskTabProps> = ({
       }
     }
     return rows;
-  }, [analyses, marketAssets]);
+  }, [analyses, marketAssets, todayISO]);
 
   const totals = useMemo(() => {
+    const openPositions = positions.filter((p) => !p.isClosed);
+    const activeBasis = openPositions.length > 0 ? openPositions : positions;
     const invested = positions.reduce((a, p) => a + p.invested, 0);
     const current = positions.reduce((a, p) => a + p.currentValue, 0);
+    const activeCurrent = activeBasis.reduce((a, p) => a + p.currentValue, 0);
     const pnl = current - invested;
     const pnlPct = invested > 0 ? (pnl / invested) * 100 : 0;
 
-    // Allocation by asset class
+    // Allocation by asset class (prioriza posições abertas)
     const byClassMap = new Map<string, number>();
-    for (const p of positions) {
+    for (const p of activeBasis) {
       byClassMap.set(p.assetClass, (byClassMap.get(p.assetClass) ?? 0) + p.currentValue);
     }
     const allocationData = Array.from(byClassMap.entries()).map(([name, value]) => ({
       name,
       value: Number(value.toFixed(2)),
-      pct: current > 0 ? Number(((value / current) * 100).toFixed(1)) : 0,
+      pct: activeCurrent > 0 ? Number(((value / activeCurrent) * 100).toFixed(1)) : 0,
     }));
 
-    // Concentration alert (> 40% in single asset)
-    const maxPosition = positions.reduce(
-      (max, p) => (p.currentValue > max.val ? { asset: p.asset, val: p.currentValue } : max),
-      { asset: '', val: 0 }
-    );
-    const maxConcentrationPct = current > 0 ? (maxPosition.val / current) * 100 : 0;
+    // Concentration alert (> 40% aggregated by ticker across OPEN positions)
+    const openByTicker = new Map<string, number>();
+    const openTotal = openPositions.reduce((a, p) => a + p.currentValue, 0);
+    for (const p of openPositions) {
+      openByTicker.set(p.asset, (openByTicker.get(p.asset) ?? 0) + p.currentValue);
+    }
+    let maxAsset = '';
+    let maxVal = 0;
+    for (const [ticker, val] of openByTicker.entries()) {
+      if (val > maxVal) {
+        maxAsset = ticker;
+        maxVal = val;
+      }
+    }
+    const maxConcentrationPct = openTotal > 0 ? (maxVal / openTotal) * 100 : 0;
 
     return {
       invested,
       current,
       pnl,
       pnlPct,
+      openCount: openPositions.length,
       allocationData,
       concentrationWarning:
         maxConcentrationPct > 40
-          ? `${maxPosition.asset} representa ${maxConcentrationPct.toFixed(1)}% da carteira alocada (limite sugerido: 40%).`
+          ? `${maxAsset} representa ${maxConcentrationPct.toFixed(1)}% da carteira aberta (limite sugerido: 40%).`
           : null,
     };
   }, [positions]);
@@ -136,7 +150,7 @@ export const PortfolioRiskTab: React.FC<PortfolioRiskTabProps> = ({
             {fmtBRL(totals.invested)}
           </div>
           <div className="mt-1 text-[11px] text-slate-500">
-            {positions.length} posições registradas
+            {totals.openCount} abertas · {positions.length} registradas
           </div>
         </div>
 

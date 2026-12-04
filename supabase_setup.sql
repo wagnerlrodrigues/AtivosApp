@@ -11,7 +11,10 @@ create index if not exists idx_pulsequant_workspaces_user_id
 
 alter table public.pulsequant_workspaces enable row level security;
 
--- Política para usuários autenticados acessarem seu próprio workspace (user_<uid>)
+-- Política idempotente para usuários autenticados (user_<uid>) e modo rápido sem login (user_id is null)
+-- Em produção com Auth obrigatório, remova "or user_id is null".
+drop policy if exists "Users manage own PulseQuant workspace" on public.pulsequant_workspaces;
+
 create policy "Users manage own PulseQuant workspace"
   on public.pulsequant_workspaces
   for all

@@ -5,7 +5,11 @@ import {
 } from '../types/pulsequant';
 import { addDaysISO, formatISODate, recalculateAnalyses } from '../engine/quantEngine';
 
-export const TODAY_ISO = formatISODate(new Date());
+export function getTodayISO(): string {
+  return formatISODate(new Date());
+}
+
+export const TODAY_ISO = getTodayISO();
 
 function buildSyntheticHistory(endPrice: number, change30d: number, vol: number): number[] {
   const count = 42;
@@ -255,42 +259,47 @@ export const INITIAL_MARKET_ASSETS: MarketAsset[] = [
   },
 ];
 
-export const MACRO_EVENTS: MacroEvent[] = [
-  {
-    id: 'ev-1',
-    date: addDaysISO(TODAY_ISO, 2),
-    title: 'Divulgação do IPCA Mensal (IBGE)',
-    region: 'Brasil',
-    impact: 'Alto',
-    note: 'Impacto direto em juros futuros (DI), FIIs e varejo.',
-  },
-  {
-    id: 'ev-2',
-    date: addDaysISO(TODAY_ISO, 5),
-    title: 'Decisão Taxa Selic — Reunião Copom (BCB)',
-    region: 'Brasil',
-    impact: 'Alto',
-    note: 'Comunicado define inclinação da curva longa e apetite por ações B3.',
-  },
-  {
-    id: 'ev-3',
-    date: addDaysISO(TODAY_ISO, 8),
-    title: 'Payroll EUA & Taxa de Desemprego',
-    region: 'EUA',
-    impact: 'Alto',
-    note: 'Principal vetor de volatilidade para USD/BRL, Treasuries e IVVB11.',
-  },
-  {
-    id: 'ev-4',
-    date: addDaysISO(TODAY_ISO, 13),
-    title: 'Decisão FOMC (Federal Reserve)',
-    region: 'EUA',
-    impact: 'Alto',
-    note: 'Projeções do gráfico de pontos (Dot Plot) e liquidez global.',
-  },
-];
+export function getMacroEvents(baseDateISO = getTodayISO()): MacroEvent[] {
+  return [
+    {
+      id: 'ev-1',
+      date: addDaysISO(baseDateISO, 2),
+      title: 'Divulgação do IPCA Mensal (IBGE)',
+      region: 'Brasil',
+      impact: 'Alto',
+      note: 'Impacto direto em juros futuros (DI), FIIs e varejo.',
+    },
+    {
+      id: 'ev-2',
+      date: addDaysISO(baseDateISO, 5),
+      title: 'Decisão Taxa Selic — Reunião Copom (BCB)',
+      region: 'Brasil',
+      impact: 'Alto',
+      note: 'Comunicado define inclinação da curva longa e apetite por ações B3.',
+    },
+    {
+      id: 'ev-3',
+      date: addDaysISO(baseDateISO, 8),
+      title: 'Payroll EUA & Taxa de Desemprego',
+      region: 'EUA',
+      impact: 'Alto',
+      note: 'Principal vetor de volatilidade para USD/BRL, Treasuries e IVVB11.',
+    },
+    {
+      id: 'ev-4',
+      date: addDaysISO(baseDateISO, 13),
+      title: 'Decisão FOMC (Federal Reserve)',
+      region: 'EUA',
+      impact: 'Alto',
+      note: 'Projeções do gráfico de pontos (Dot Plot) e liquidez global.',
+    },
+  ];
+}
+
+export const MACRO_EVENTS: MacroEvent[] = getMacroEvents();
 
 export function createInitialPayload(): PulseQuantPayload {
+  const todayISO = getTodayISO();
   const calibration = {
     wCred: 35,
     wSent: 35,
@@ -331,13 +340,13 @@ export function createInitialPayload(): PulseQuantPayload {
           rationale:
             'Entrada favorável na zona verde (D0–D+2) aproveitando fluxo comprador institucional pós-relatório.',
           schedule: {
-            buyStartDate: TODAY_ISO,
-            buyEndDate: addDaysISO(TODAY_ISO, 2),
-            sellTargetDate: addDaysISO(TODAY_ISO, 5),
-            sellLimitDate: addDaysISO(TODAY_ISO, 7),
+            buyStartDate: todayISO,
+            buyEndDate: addDaysISO(todayISO, 2),
+            sellTargetDate: addDaysISO(todayISO, 5),
+            sellLimitDate: addDaysISO(todayISO, 7),
           },
           userTrade: {
-            buyDate: TODAY_ISO,
+            buyDate: todayISO,
             buyPrice: 37.45,
             investedAmount: 3000,
             sellDate: '',
@@ -384,13 +393,13 @@ export function createInitialPayload(): PulseQuantPayload {
           rationale:
             'Margem financeira com clientes e tesouraria defensiva com baixa volatilidade relativa.',
           schedule: {
-            buyStartDate: addDaysISO(TODAY_ISO, -2),
-            buyEndDate: addDaysISO(TODAY_ISO, 2),
-            sellTargetDate: addDaysISO(TODAY_ISO, 8),
-            sellLimitDate: addDaysISO(TODAY_ISO, 12),
+            buyStartDate: addDaysISO(todayISO, -2),
+            buyEndDate: addDaysISO(todayISO, 2),
+            sellTargetDate: addDaysISO(todayISO, 8),
+            sellLimitDate: addDaysISO(todayISO, 12),
           },
           userTrade: {
-            buyDate: addDaysISO(TODAY_ISO, -1),
+            buyDate: addDaysISO(todayISO, -1),
             buyPrice: 35.1,
             investedAmount: 4200,
             sellDate: '',
@@ -416,13 +425,13 @@ export function createInitialPayload(): PulseQuantPayload {
           scenarios: { optimistic: 45, base: 36, pessimistic: 19 },
           rationale: 'Renda mensal consistente com baixo beta em cenário de juros altos.',
           schedule: {
-            buyStartDate: addDaysISO(TODAY_ISO, -5),
-            buyEndDate: addDaysISO(TODAY_ISO, 2),
-            sellTargetDate: addDaysISO(TODAY_ISO, 17),
-            sellLimitDate: addDaysISO(TODAY_ISO, 27),
+            buyStartDate: addDaysISO(todayISO, -5),
+            buyEndDate: addDaysISO(todayISO, 2),
+            sellTargetDate: addDaysISO(todayISO, 17),
+            sellLimitDate: addDaysISO(todayISO, 27),
           },
           userTrade: {
-            buyDate: addDaysISO(TODAY_ISO, -4),
+            buyDate: addDaysISO(todayISO, -4),
             buyPrice: 9.65,
             investedAmount: 2500,
             sellDate: '',
@@ -469,13 +478,13 @@ export function createInitialPayload(): PulseQuantPayload {
           rationale:
             'Ativo já percorreu a janela de entrada e encontra-se no período de realização de lucro.',
           schedule: {
-            buyStartDate: addDaysISO(TODAY_ISO, -6),
-            buyEndDate: addDaysISO(TODAY_ISO, -4),
-            sellTargetDate: addDaysISO(TODAY_ISO, -1),
-            sellLimitDate: addDaysISO(TODAY_ISO, 1),
+            buyStartDate: addDaysISO(todayISO, -6),
+            buyEndDate: addDaysISO(todayISO, -4),
+            sellTargetDate: addDaysISO(todayISO, -1),
+            sellLimitDate: addDaysISO(todayISO, 1),
           },
           userTrade: {
-            buyDate: addDaysISO(TODAY_ISO, -5),
+            buyDate: addDaysISO(todayISO, -5),
             buyPrice: 50.4,
             investedAmount: 2520,
             sellDate: '',

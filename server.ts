@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { createHash } from 'node:crypto';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -8,7 +9,21 @@ import { GoogleGenAI, Type } from '@google/genai';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+
+function buildBrapiUrl(tickerPath: string, query = ''): string {
+  const token = process.env.BRAPI_TOKEN?.trim();
+  const sep = query ? '&' : '';
+  const tokenPart = token ? `${sep}token=${encodeURIComponent(token)}` : '';
+  const qs = `${query}${tokenPart}`;
+  return `https://brapi.dev/api/quote/${tickerPath}${qs ? `?${qs}` : ''}`;
+}
+
+function makeRssId(prefix: string, seed: string): string {
+  const digest = createHash('sha1').update(seed).digest('hex').slice(0, 14);
+  return `${prefix}-${digest}`;
+}
 
 async function fetchWithTimeout(url: string, timeoutMs = 8000): Promise<Response> {
   const controller = new AbortController();
@@ -86,7 +101,7 @@ async function startServer() {
     }> = [];
 
     const [ibovRes, fxRes, selicRes] = await Promise.allSettled([
-      fetchWithTimeout('https://brapi.dev/api/quote/%5EBVSP'),
+      fetchWithTimeout(buildBrapiUrl('%5EBVSP')),
       fetchWithTimeout('https://economia.awesomeapi.com.br/json/last/USD-BRL,BTC-USD,BTC-BRL'),
       fetchWithTimeout(
         'https://api.bcb.gov.br/dados/serie/bcdata.sgs.432/dados/ultimos/1?formato=json'
@@ -174,9 +189,14 @@ async function startServer() {
 
     try {
       const response = await fetchWithTimeout(
-        `https://brapi.dev/api/quote/${encodeURIComponent(rawTicker)}?range=3mo&interval=1d`
+        buildBrapiUrl(encodeURIComponent(rawTicker), 'range=3mo&interval=1d')
       );
       if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+          return res.status(response.status).json({
+            error: `Brapi exige BRAPI_TOKEN no .env para consultar ${rawTicker} (ativos gratuitos sem token: PETR4, VALE3, ITUB4, MGLU3).`,
+          });
+        }
         return res.status(response.status).json({
           error: `Brapi retornou HTTP ${response.status} para ${rawTicker}.`,
         });
@@ -219,7 +239,7 @@ async function startServer() {
       const xml = await googleRes.value.text();
       for (const item of parseRssXml(xml, 'Google Notícias BR').slice(0, 10)) {
         feedItems.push({
-          id: `gn-${Buffer.from(item.title).toString('base64').slice(0, 14)}`,
+          id: makeRssId('gn', item.link || item.title),
           ...item,
         });
       }
@@ -229,7 +249,7 @@ async function startServer() {
       const xml = await infoRes.value.text();
       for (const item of parseRssXml(xml, 'InfoMoney').slice(0, 6)) {
         feedItems.push({
-          id: `im-${Buffer.from(item.title).toString('base64').slice(0, 14)}`,
+          id: makeRssId('im', item.link || item.title),
           ...item,
         });
       }
@@ -278,7 +298,7 @@ async function startServer() {
         .join('\n');
 
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: GEMINI_MODEL,
         contents: prompt,
         config: {
           responseMimeType: 'application/json',
@@ -330,7 +350,14 @@ async function startServer() {
         },
       });
 
-      const parsed = JSON.parse((response.text ?? '{}').trim());
+      const rawText = (response.text ?? '')
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/, '');
+      if (!rawText) {
+        return res.status(502).json({ error: 'Gemini retornou uma resposta vazia.' });
+      }
+      const parsed = JSON.parse(rawText);
       return res.json({ engine: 'Gemini IA', analysis: parsed });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Erro ao consultar Gemini API.';

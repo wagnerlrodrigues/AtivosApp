@@ -1,8 +1,12 @@
 node_modules/
 build/
 dist/
+out/
 coverage/
+.idea/
+*.iml
 .DS_Store
 *.log
 .env*
 !.env.example
+firebase-applet-config.json

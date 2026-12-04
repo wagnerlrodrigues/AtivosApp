@@ -505,8 +505,13 @@ export function runDeterministicAnalysis(params: {
         ? 'REDUZIR / PROTEGER'
         : 'AGUARDAR / OBSERVAR';
 
+  const uid =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 10);
+
   return {
-    id: `anl-${Date.now()}`,
+    id: `anl-${Date.now()}-${uid}`,
     createdAt: new Date().toISOString(),
     source: params.source || 'Fonte Manual',
     credibilityKey: params.credibilityKey,
@@ -526,7 +531,7 @@ export function runDeterministicAnalysis(params: {
     }.`,
     recommendations: [
       {
-        id: `rec-${Date.now()}-1`,
+        id: `rec-${Date.now()}-${uid}-1`,
         asset: matched.ticker,
         sector: matched.sector,
         horizon,

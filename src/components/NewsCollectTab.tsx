@@ -23,8 +23,12 @@ import {
   CREDIBILITY_MAP,
   runDeterministicAnalysis,
 } from '../engine/quantEngine';
-import { fetchLiveRssNews } from '../services/androidBridge';
-import { TODAY_ISO } from '../data/initialPayload';
+import {
+  fetchLiveRssNews,
+  getApiBaseUrl,
+  isAndroidNative,
+} from '../services/androidBridge';
+import { getTodayISO } from '../data/initialPayload';
 
 interface NewsCollectTabProps {
   autoCollect: AutoCollectSettings;
@@ -33,6 +37,14 @@ interface NewsCollectTabProps {
   onUpdateAutoCollect: (next: AutoCollectSettings) => void;
   onUpdateFeedItems: (items: FeedItem[]) => void;
   onAddAnalysis: (analysis: NewsAnalysis) => void;
+}
+
+function makeClientId(prefix: string): string {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 10);
+  return `${prefix}-${Date.now()}-${rand}`;
 }
 
 export const NewsCollectTab: React.FC<NewsCollectTabProps> = ({
@@ -92,9 +104,19 @@ export const NewsCollectTab: React.FC<NewsCollectTabProps> = ({
     credibilityKey: CredibilityKey;
   }) => {
     setAnalysisFeedback(null);
+
+    const apiBase = getApiBaseUrl();
+    if (isAndroidNative() && !apiBase) {
+      setAnalysisFeedback({
+        type: 'err',
+        msg: 'No APK Android offline sem VITE_API_BASE_URL configurado, a rota /api/analyze-news não está ativa. Use o botão "Motor Local" (100% offline).',
+      });
+      return;
+    }
+
     setAnalyzingId(params.keyId);
     try {
-      const res = await fetch('/api/analyze-news', {
+      const res = await fetch(`${apiBase}/api/analyze-news`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -104,12 +126,23 @@ export const NewsCollectTab: React.FC<NewsCollectTabProps> = ({
           riskProfile: calibration.riskProfile,
         }),
       });
-      const data = await res.json();
+      const rawBody = await res.text();
+      let data: { error?: string; analysis?: Record<string, unknown> } = {};
+      try {
+        data = rawBody ? JSON.parse(rawBody) : {};
+      } catch {
+        throw new Error(
+          res.ok
+            ? 'Resposta inválida do servidor de análise IA.'
+            : `Servidor retornou HTTP ${res.status}. Tente usar o Motor Local.`
+        );
+      }
       if (!res.ok) {
         throw new Error(data?.error || `Erro HTTP ${res.status} na análise Gemini.`);
       }
 
-      const raw = data.analysis;
+      const todayISO = getTodayISO();
+      const raw = data.analysis ?? {};
       const sentimentScore = Number(raw.sentimentScore ?? 0);
       const macroImpactScore = Number(raw.macroImpactScore ?? 65);
       const iin = computeIIN(
@@ -119,7 +152,7 @@ export const NewsCollectTab: React.FC<NewsCollectTabProps> = ({
         calibration
       );
 
-      const recs: Recommendation[] = (Array.isArray(raw.recommendations)
+      let recs: Recommendation[] = (Array.isArray(raw.recommendations)
         ? raw.recommendations
         : []
       ).map((r: Record<string, unknown>, idx: number) => {
@@ -135,7 +168,7 @@ export const NewsCollectTab: React.FC<NewsCollectTabProps> = ({
           r.riskLevel === 'Baixo' || r.riskLevel === 'Alto' ? r.riskLevel : 'Moderado';
 
         return {
-          id: `rec-${Date.now()}-${idx}`,
+          id: makeClientId(`rec-${idx}`),
           asset: String(r.asset || 'PETR4').toUpperCase(),
           sector: String(r.sector || 'Mercado B3'),
           horizon,
@@ -146,7 +179,7 @@ export const NewsCollectTab: React.FC<NewsCollectTabProps> = ({
           gainProbability: pap.gainProbability,
           scenarios: pap.scenarios,
           rationale: String(r.rationale || 'Sinal probabilístico gerado por IA.'),
-          schedule: buildDefaultSchedule(horizon, TODAY_ISO),
+          schedule: buildDefaultSchedule(horizon, todayISO),
           userTrade: {
             buyDate: '',
             buyPrice: null,
@@ -159,8 +192,21 @@ export const NewsCollectTab: React.FC<NewsCollectTabProps> = ({
         };
       });
 
+      if (recs.length === 0) {
+        const fallback = runDeterministicAnalysis({
+          title: params.title,
+          content: params.content,
+          source: params.source,
+          url: params.url,
+          credibilityKey: params.credibilityKey,
+          calibration,
+          todayISO,
+        });
+        recs = fallback.recommendations;
+      }
+
       const analysis: NewsAnalysis = {
-        id: `anl-${Date.now()}`,
+        id: makeClientId('anl'),
         createdAt: new Date().toISOString(),
         source: params.source,
         credibilityKey: params.credibilityKey,
@@ -183,7 +229,7 @@ export const NewsCollectTab: React.FC<NewsCollectTabProps> = ({
       onAddAnalysis(analysis);
       setAnalysisFeedback({
         type: 'ok',
-        msg: `Análise Gemini IA adicionada ao Dashboard (IIN ${iin}/100 · ${recs.length} sinal).`,
+        msg: `Análise Gemini IA adicionada ao Dashboard (IIN ${iin}/100 · ${recs.length} sinal${recs.length > 1 ? 'is' : ''}).`,
       });
       if (params.keyId === 'manual') {
         setManualTitle('');
@@ -215,7 +261,7 @@ export const NewsCollectTab: React.FC<NewsCollectTabProps> = ({
       url: params.url,
       credibilityKey: params.credibilityKey,
       calibration,
-      todayISO: TODAY_ISO,
+      todayISO: getTodayISO(),
     });
     onAddAnalysis(analysis);
     setAnalysisFeedback({

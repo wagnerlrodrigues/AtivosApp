@@ -17,14 +17,18 @@ import {
   diffDaysISO,
 } from '../engine/quantEngine';
 import { fetchLiveB3Quote } from '../services/androidBridge';
-import { MACRO_EVENTS, TODAY_ISO } from '../data/initialPayload';
+import { getMacroEvents, getTodayISO } from '../data/initialPayload';
 
 interface MarketTabProps {
   assets: MarketAsset[];
   onUpsertAsset: (asset: MarketAsset) => void;
 }
 
+const KNOWN_B3_ETFS = new Set(['IVVB11', 'BOVA11', 'SMAL11', 'HASH11', 'BOVV11', 'NASD11', 'DIVO11', 'GOLD11', 'IMAB11']);
+
 export const MarketTab: React.FC<MarketTabProps> = ({ assets, onUpsertAsset }) => {
+  const todayISO = getTodayISO();
+  const macroEvents = useMemo(() => getMacroEvents(todayISO), [todayISO]);
   const [searchTicker, setSearchTicker] = useState('');
   const [classFilter, setClassFilter] = useState<string>('Todas');
   const [riskFilter, setRiskFilter] = useState<'Todos' | RiskLevel>('Todos');
@@ -86,19 +90,28 @@ export const MarketTab: React.FC<MarketTabProps> = ({ assets, onUpsertAsset }) =
       const change30d = first30 > 0 ? Number((((price - first30) / first30) * 100).toFixed(2)) : 0;
 
       const existing = assets.find((a) => a.ticker === ticker);
+      const inferredClass: MarketAsset['assetClass'] =
+        existing?.assetClass ??
+        (KNOWN_B3_ETFS.has(ticker)
+          ? 'ETF'
+          : ticker.endsWith('34') || ticker.endsWith('35')
+            ? 'BDR / Global'
+            : ticker.endsWith('11')
+              ? 'FII'
+              : 'Ação B3');
       const updated: MarketAsset = {
         ticker,
         gfSymbol: `${ticker}:BVMF`,
         name: q.longName || q.shortName || existing?.name || ticker,
-        assetClass: ticker.endsWith('11') ? 'FII' : existing?.assetClass ?? 'Ação B3',
+        assetClass: inferredClass,
         sector: existing?.sector ?? 'Mercado B3',
-        currency: 'R$',
+        currency: existing?.currency ?? 'R$',
         price: Number(price.toFixed(2)),
         changeDay: Number((q.regularMarketChangePercent ?? 0).toFixed(2)),
         change30d,
         change12m: existing?.change12m ?? 0,
         dy: existing?.dy ?? 0,
-        plOrPvpLabel: ticker.endsWith('11') ? 'P/VP' : 'P/L',
+        plOrPvpLabel: existing?.plOrPvpLabel ?? (inferredClass === 'FII' ? 'P/VP' : 'P/L'),
         plOrPvp: q.priceEarnings ? Number(Number(q.priceEarnings).toFixed(2)) : existing?.plOrPvp ?? 0,
         min52w: Number((q.fiftyTwoWeekLow ?? price * 0.82).toFixed(2)),
         max52w: Number((q.fiftyTwoWeekHigh ?? price * 1.18).toFixed(2)),
@@ -204,48 +217,54 @@ export const MarketTab: React.FC<MarketTabProps> = ({ assets, onUpsertAsset }) =
       {/* Lista de Ativos + Painel Técnico & Cone de Projeção */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <div className="xl:col-span-5 space-y-2.5">
-          {filteredAssets.map((asset) => {
-            const isSelected = activeAsset?.ticker === asset.ticker;
-            return (
-              <button
-                key={asset.ticker}
-                type="button"
-                onClick={() => setSelectedTicker(asset.ticker)}
-                className={`w-full text-left p-3.5 rounded-xl border transition-colors cursor-pointer ${
-                  isSelected
-                    ? 'bg-[#131c2e] border-emerald-500/70'
-                    : 'bg-[#0f1623] border-slate-800 hover:border-slate-700'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-sm text-slate-100">
-                        {asset.ticker}
-                      </span>
-                      <span className="text-xs text-slate-400">{asset.name}</span>
+          {filteredAssets.length === 0 ? (
+            <div className="bg-[#0f1623] border border-slate-800 rounded-xl p-6 text-center text-xs text-slate-400">
+              Nenhum ativo corresponde aos filtros. Use a busca acima para cotar qualquer ticker B3 ao vivo.
+            </div>
+          ) : (
+            filteredAssets.map((asset) => {
+              const isSelected = activeAsset?.ticker === asset.ticker;
+              return (
+                <button
+                  key={asset.ticker}
+                  type="button"
+                  onClick={() => setSelectedTicker(asset.ticker)}
+                  className={`w-full text-left p-3.5 rounded-xl border transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#131c2e] border-emerald-500/70'
+                      : 'bg-[#0f1623] border-slate-800 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-sm text-slate-100">
+                          {asset.ticker}
+                        </span>
+                        <span className="text-xs text-slate-400">{asset.name}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        {asset.assetClass} · {asset.sector} · DY {asset.dy.toFixed(1)}%
+                      </div>
                     </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
-                      {asset.assetClass} · {asset.sector} · DY {asset.dy.toFixed(1)}%
+                    <div className="text-right font-mono tabular-nums">
+                      <div className="text-sm font-bold text-slate-100">
+                        {asset.currency} {asset.price.toFixed(2).replace('.', ',')}
+                      </div>
+                      <div
+                        className={`text-xs ${
+                          asset.changeDay >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {asset.changeDay >= 0 ? '+' : ''}
+                        {asset.changeDay.toFixed(2)}%
+                      </div>
                     </div>
                   </div>
-                  <div className="text-right font-mono tabular-nums">
-                    <div className="text-sm font-bold text-slate-100">
-                      {asset.currency} {asset.price.toFixed(2).replace('.', ',')}
-                    </div>
-                    <div
-                      className={`text-xs ${
-                        asset.changeDay >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                      }`}
-                    >
-                      {asset.changeDay >= 0 ? '+' : ''}
-                      {asset.changeDay.toFixed(2)}%
-                    </div>
-                  </div>
-                </div>
-              </button>
-            );
-          })}
+                </button>
+              );
+            })
+          )}
         </div>
 
         {/* Painel Técnico + Cone Probabilístico */}
@@ -306,8 +325,8 @@ export const MarketTab: React.FC<MarketTabProps> = ({ assets, onUpsertAsset }) =
                       Cone de Projeção Probabilística
                     </h3>
                     <p className="text-[11px] text-slate-400 font-mono tabular-nums">
-                      Otimista: R$ {cone.finalOptimistic.toFixed(2)} · Base: R${' '}
-                      {cone.finalBase.toFixed(2)} · Pessimista: R${' '}
+                      Otimista: {activeAsset.currency} {cone.finalOptimistic.toFixed(2)} · Base: {activeAsset.currency}{' '}
+                      {cone.finalBase.toFixed(2)} · Pessimista: {activeAsset.currency}{' '}
                       {cone.finalPessimistic.toFixed(2)}
                     </p>
                   </div>
@@ -339,7 +358,7 @@ export const MarketTab: React.FC<MarketTabProps> = ({ assets, onUpsertAsset }) =
                         domain={['auto', 'auto']}
                         stroke="#64748b"
                         fontSize={11}
-                        tickFormatter={(v) => `R$${v}`}
+                        tickFormatter={(v) => `${activeAsset.currency}${v}`}
                       />
                       <Tooltip
                         contentStyle={{
@@ -396,8 +415,8 @@ export const MarketTab: React.FC<MarketTabProps> = ({ assets, onUpsertAsset }) =
                 Agenda de Eventos Macro
               </h3>
               <div className="divide-y divide-slate-800">
-                {MACRO_EVENTS.map((ev) => {
-                  const daysAway = diffDaysISO(TODAY_ISO, ev.date);
+                {macroEvents.map((ev) => {
+                  const daysAway = diffDaysISO(todayISO, ev.date);
                   return (
                     <div key={ev.id} className="py-2.5 flex items-start justify-between gap-3">
                       <div>

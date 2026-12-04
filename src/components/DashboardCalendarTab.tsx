@@ -29,7 +29,7 @@ import {
   CREDIBILITY_MAP,
   formatISODate,
 } from '../engine/quantEngine';
-import { TODAY_ISO } from '../data/initialPayload';
+import { getTodayISO } from '../data/initialPayload';
 
 interface DashboardCalendarTabProps {
   analyses: NewsAnalysis[];
@@ -49,15 +49,17 @@ export const DashboardCalendarTab: React.FC<DashboardCalendarTabProps> = ({
   marketAssets,
   onUpdateTrade,
 }) => {
+  const todayISO = getTodayISO();
   const [horizonFilter, setHorizonFilter] = useState<'Todos' | Horizon>('Todos');
   const [selectedRecId, setSelectedRecId] = useState<string>('');
   const [calendarMonth, setCalendarMonth] = useState<Date>(() => {
-    const [y, m] = TODAY_ISO.split('-').map(Number);
+    const [y, m] = todayISO.split('-').map(Number);
     return new Date(y, (m || 1) - 1, 1);
   });
 
   // Trade registration modal state
   const [tradeModalRec, setTradeModalRec] = useState<FlatRec | null>(null);
+  const [tradeError, setTradeError] = useState<string | null>(null);
   const [tradeDraft, setTradeDraft] = useState<UserTrade>({
     buyDate: '',
     buyPrice: null,
@@ -96,10 +98,10 @@ export const DashboardCalendarTab: React.FC<DashboardCalendarTabProps> = ({
   // KPI metrics
   const kpis = useMemo(() => {
     const greenNow = allRecs.filter(
-      ({ rec }) => classifyCalendarDay(TODAY_ISO, rec.schedule).zone === 'green'
+      ({ rec }) => classifyCalendarDay(todayISO, rec.schedule).zone === 'green'
     ).length;
     const sellNow = allRecs.filter(
-      ({ rec }) => classifyCalendarDay(TODAY_ISO, rec.schedule).zone === 'sell'
+      ({ rec }) => classifyCalendarDay(todayISO, rec.schedule).zone === 'sell'
     ).length;
     const avgGain =
       allRecs.length > 0
@@ -114,7 +116,7 @@ export const DashboardCalendarTab: React.FC<DashboardCalendarTabProps> = ({
           )
         : 0;
     return { greenNow, sellNow, avgGain, avgIin };
-  }, [allRecs, analyses]);
+  }, [allRecs, analyses, todayISO]);
 
   // Build month calendar grid
   const monthDays = useMemo(() => {
@@ -142,21 +144,41 @@ export const DashboardCalendarTab: React.FC<DashboardCalendarTabProps> = ({
     const assetPrice =
       marketAssets.find((a) => a.ticker === item.rec.asset)?.price ?? null;
     const existing = item.rec.userTrade;
+    const shouldPrefillSell =
+      Boolean(existing.buyDate) &&
+      !existing.sellDate &&
+      Boolean(prefillDate) &&
+      (prefillDate as string) >= existing.buyDate;
+
+    setTradeError(null);
     setTradeModalRec(item);
     setTradeDraft({
-      buyDate: existing.buyDate || prefillDate || TODAY_ISO,
+      buyDate: existing.buyDate || prefillDate || todayISO,
       buyPrice: existing.buyPrice ?? assetPrice,
       investedAmount: existing.investedAmount ?? 2000,
-      sellDate: existing.sellDate || '',
-      sellPrice: existing.sellPrice ?? null,
+      sellDate: existing.sellDate || (shouldPrefillSell ? (prefillDate as string) : ''),
+      sellPrice: existing.sellPrice ?? (shouldPrefillSell ? assetPrice : null),
       notes: existing.notes || '',
     });
   };
 
   const handleSaveTrade = () => {
     if (!tradeModalRec) return;
+    if (tradeDraft.buyDate && tradeDraft.sellDate && tradeDraft.sellDate < tradeDraft.buyDate) {
+      setTradeError('A data de venda não pode ser anterior à data de compra.');
+      return;
+    }
+    if (
+      (tradeDraft.buyPrice !== null && tradeDraft.buyPrice < 0) ||
+      (tradeDraft.sellPrice !== null && tradeDraft.sellPrice < 0) ||
+      (tradeDraft.investedAmount !== null && tradeDraft.investedAmount < 0)
+    ) {
+      setTradeError('Preços e valor investido não podem ser negativos.');
+      return;
+    }
     onUpdateTrade(tradeModalRec.analysis.id, tradeModalRec.rec.id, tradeDraft);
     setTradeModalRec(null);
+    setTradeError(null);
   };
 
   const decayChartData = useMemo(() => {
@@ -198,7 +220,7 @@ export const DashboardCalendarTab: React.FC<DashboardCalendarTabProps> = ({
             {kpis.greenNow}
           </div>
           <div className="mt-1 text-[11px] text-slate-500">
-            Entradas ideais hoje ({TODAY_ISO})
+            Entradas ideais hoje ({todayISO})
           </div>
         </div>
 
@@ -282,7 +304,7 @@ export const DashboardCalendarTab: React.FC<DashboardCalendarTabProps> = ({
               {filteredRecs.map((item) => {
                 const { analysis, rec } = item;
                 const isSelected = activeItem?.rec.id === rec.id;
-                const todayZone = classifyCalendarDay(TODAY_ISO, rec.schedule);
+                const todayZone = classifyCalendarDay(todayISO, rec.schedule);
                 const cred = CREDIBILITY_MAP[analysis.credibilityKey];
                 const hasBuy = Boolean(rec.userTrade.buyDate);
 
@@ -370,6 +392,16 @@ export const DashboardCalendarTab: React.FC<DashboardCalendarTabProps> = ({
             <div className="flex items-center gap-1">
               <button
                 type="button"
+                onClick={() => {
+                  const [y, m] = todayISO.split('-').map(Number);
+                  setCalendarMonth(new Date(y, (m || 1) - 1, 1));
+                }}
+                className="min-h-[40px] px-2.5 text-[11px] font-medium rounded-lg border border-slate-800 text-cyan-300 hover:bg-slate-800 cursor-pointer"
+              >
+                Hoje
+              </button>
+              <button
+                type="button"
                 onClick={() =>
                   setCalendarMonth(
                     (prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1)
@@ -416,7 +448,7 @@ export const DashboardCalendarTab: React.FC<DashboardCalendarTabProps> = ({
 
               const dayIso = cell.iso;
               const info = classifyCalendarDay(dayIso, activeItem.rec.schedule);
-              const isToday = dayIso === TODAY_ISO;
+              const isToday = dayIso === todayISO;
               const isBought = activeItem.rec.userTrade.buyDate === dayIso;
               const isSold = activeItem.rec.userTrade.sellDate === dayIso;
 
@@ -444,7 +476,11 @@ export const DashboardCalendarTab: React.FC<DashboardCalendarTabProps> = ({
                   </div>
 
                   <div className="flex flex-col gap-0.5 leading-none">
-                    {isBought ? (
+                    {isBought && isSold ? (
+                      <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-indigo-600 text-white truncate">
+                        C/V DIA
+                      </span>
+                    ) : isBought ? (
                       <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-[#8b5cf6] text-white truncate">
                         COMPREI
                       </span>
@@ -602,6 +638,11 @@ export const DashboardCalendarTab: React.FC<DashboardCalendarTabProps> = ({
             </div>
 
             <div className="p-5 space-y-4 overflow-y-auto">
+              {tradeError && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+                  {tradeError}
+                </div>
+              )}
               {/* Comparativo instantâneo de timing */}
               {tradeDraft.buyDate && (
                 <div className="p-3 rounded-xl bg-[#090d16] border border-slate-800 text-xs space-y-1">

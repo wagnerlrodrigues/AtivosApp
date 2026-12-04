@@ -21,13 +21,14 @@ import {
   TradeFeedback,
   UserTrade,
 } from './types/pulsequant';
-import { createInitialPayload, MACRO_EVENTS, TODAY_ISO } from './data/initialPayload';
+import { createInitialPayload, getMacroEvents, getTodayISO } from './data/initialPayload';
 import {
   classifyCalendarDay,
   diffDaysISO,
   recalculateAnalyses,
 } from './engine/quantEngine';
 import {
+  getSupabaseClient,
   loadSupabaseConfig,
   parseMagicHashLink,
   pullWorkspaceFromSupabase,
@@ -57,18 +58,40 @@ type TabId = 'dashboard' | 'portfolio' | 'market' | 'news' | 'calibration' | 'hi
 const WORKSPACE_STORAGE_KEY = 'pulsequant_workspace_payload_v2';
 
 function loadLocalPayload(): PulseQuantPayload {
+  const fallback = createInitialPayload();
   try {
     const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as PulseQuantPayload;
+      const parsed = JSON.parse(raw) as Partial<PulseQuantPayload>;
       if (parsed?.version === 2 && Array.isArray(parsed.analyses)) {
-        return parsed;
+        return {
+          ...fallback,
+          ...parsed,
+          calibration: {
+            ...fallback.calibration,
+            ...(parsed.calibration ?? {}),
+          },
+          autoCollect: {
+            ...fallback.autoCollect,
+            ...(parsed.autoCollect ?? {}),
+          },
+          macroIndicators:
+            Array.isArray(parsed.macroIndicators) && parsed.macroIndicators.length > 0
+              ? parsed.macroIndicators
+              : fallback.macroIndicators,
+          marketAssets:
+            Array.isArray(parsed.marketAssets) && parsed.marketAssets.length > 0
+              ? parsed.marketAssets
+              : fallback.marketAssets,
+          analyses: parsed.analyses,
+          feedItems: Array.isArray(parsed.feedItems) ? parsed.feedItems : [],
+        };
       }
     }
   } catch {
     // ignore corrupted local storage
   }
-  return createInitialPayload();
+  return fallback;
 }
 
 export default function App() {
@@ -96,6 +119,27 @@ export default function App() {
     }
   }, [payload]);
 
+  // Restore persisted Supabase Auth session when config is present
+  useEffect(() => {
+    const client = getSupabaseClient(sbConfig);
+    if (!client) {
+      setSbUser(null);
+      return;
+    }
+    let active = true;
+    client.auth
+      .getUser()
+      .then(({ data }) => {
+        if (active) setSbUser(data.user ?? null);
+      })
+      .catch(() => {
+        if (active) setSbUser(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [sbConfig.url, sbConfig.anonKey]);
+
   // Magic Hash Link (#sb_url=...&sb_key=...&ws=...) & Android Deep Link listener
   useEffect(() => {
     const applyDeepConfig = (rawUrl: string) => {
@@ -111,6 +155,14 @@ export default function App() {
         return next;
       });
       setSyncMessage('Configuração Supabase aplicada automaticamente via Magic Link.');
+      // Limpa credenciais sensíveis da barra de endereço após aplicar
+      if (window.location.hash && window.history?.replaceState) {
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${window.location.search}`
+        );
+      }
     };
 
     if (window.location.hash) {
@@ -146,6 +198,7 @@ export default function App() {
   }, []);
 
   // Compute smart alerts (Zona Verde aberta, Alvo de Venda, Eventos Macro <= 3 dias)
+  const todayISO = getTodayISO();
   const smartAlerts = useMemo(() => {
     const list: Array<{
       id: string;
@@ -156,8 +209,8 @@ export default function App() {
 
     for (const anl of payload.analyses) {
       for (const rec of anl.recommendations) {
-        const zone = classifyCalendarDay(TODAY_ISO, rec.schedule);
-        if (zone.zone === 'green') {
+        const zone = classifyCalendarDay(todayISO, rec.schedule);
+        if (zone.zone === 'green' && !rec.userTrade.sellDate) {
           list.push({
             id: `al-g-${rec.id}`,
             level: 'green',
@@ -175,8 +228,8 @@ export default function App() {
       }
     }
 
-    for (const ev of MACRO_EVENTS) {
-      const days = diffDaysISO(TODAY_ISO, ev.date);
+    for (const ev of getMacroEvents(todayISO)) {
+      const days = diffDaysISO(todayISO, ev.date);
       if (days >= 0 && days <= 3) {
         list.push({
           id: `al-m-${ev.id}`,
@@ -187,7 +240,7 @@ export default function App() {
       }
     }
     return list;
-  }, [payload.analyses]);
+  }, [payload.analyses, todayISO]);
 
   // Mutation handlers
   const handleUpdateTrade = (analysisId: string, recId: string, trade: UserTrade) => {
@@ -263,10 +316,14 @@ export default function App() {
     saveSupabaseConfig(next);
   };
 
-  const handlePullSupabase = async () => {
+  const handlePullSupabase = async (overrideCfg?: SupabaseConfig) => {
+    const activeCfg = overrideCfg ?? sbConfig;
+    if (overrideCfg) {
+      handleSaveSupabaseConfig(overrideCfg);
+    }
     setSyncBusy(true);
     setSyncMessage(null);
-    const res = await pullWorkspaceFromSupabase(sbConfig, sbUser);
+    const res = await pullWorkspaceFromSupabase(activeCfg, sbUser);
     if (res.error) {
       setSyncMessage(`Erro ao puxar: ${res.error}`);
     } else if (res.payload) {
@@ -278,10 +335,14 @@ export default function App() {
     setSyncBusy(false);
   };
 
-  const handlePushSupabase = async () => {
+  const handlePushSupabase = async (overrideCfg?: SupabaseConfig) => {
+    const activeCfg = overrideCfg ?? sbConfig;
+    if (overrideCfg) {
+      handleSaveSupabaseConfig(overrideCfg);
+    }
     setSyncBusy(true);
     setSyncMessage(null);
-    const res = await pushWorkspaceToSupabase(sbConfig, sbUser, payload);
+    const res = await pushWorkspaceToSupabase(activeCfg, sbUser, payload);
     setSyncMessage(
       res.ok
         ? 'Dados enviados para public.pulsequant_workspaces com sucesso.'
@@ -522,7 +583,6 @@ export default function App() {
       <AndroidBuildModal
         isOpen={androidModalOpen}
         onClose={() => setAndroidModalOpen(false)}
-        payload={payload}
       />
     </div>
   );
