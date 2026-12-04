@@ -17,7 +17,9 @@ interface CapacitorPluginRegistry {
     addListener: (
       event: 'appUrlOpen',
       cb: (data: { url: string }) => void
-    ) => Promise<{ remove: () => void }>;
+    ) =>
+      | { remove: () => void | Promise<void> }
+      | Promise<{ remove: () => void | Promise<void> }>;
   };
 }
 
@@ -115,16 +117,39 @@ export async function triggerLocalAlert(
 export function listenAndroidDeepLinks(onUrl: (url: string) => void): () => void {
   const cap = getCapacitor();
   let cleanup: (() => void) | null = null;
-  if (isAndroidNative() && cap?.Plugins?.App) {
-    cap.Plugins.App.addListener('appUrlOpen', (data) => {
-      if (data?.url) onUrl(data.url);
-    })
-      .then((handle) => {
-        cleanup = () => handle.remove();
-      })
-      .catch(() => {});
+  let disposed = false;
+
+  if (isAndroidNative() && cap?.Plugins?.App?.addListener) {
+    try {
+      const maybeHandle = cap.Plugins.App.addListener('appUrlOpen', (data) => {
+        if (data?.url) onUrl(data.url);
+      });
+      Promise.resolve(maybeHandle)
+        .then((handle) => {
+          if (!handle || typeof handle.remove !== 'function') return;
+          if (disposed) {
+            try {
+              handle.remove();
+            } catch {
+              // ignore cleanup errors
+            }
+          } else {
+            cleanup = () => {
+              try {
+                handle.remove();
+              } catch {
+                // ignore cleanup errors
+              }
+            };
+          }
+        })
+        .catch(() => {});
+    } catch {
+      // ignore native bridge errors so UI never crashes
+    }
   }
   return () => {
+    disposed = true;
     if (cleanup) cleanup();
   };
 }
